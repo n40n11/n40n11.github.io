@@ -10,8 +10,8 @@
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Averia+Libre:wght@400&display=swap">
 <style>
-  :root { --bg: #fff; --fg: #000; }
-  @media (prefers-color-scheme: dark) { :root { --bg: #000; --fg: #fff; } }
+  :root { --bg: #fff; --fg: #000; --shadow: rgba(0, 0, 0, 0.16); }
+  @media (prefers-color-scheme: dark) { :root { --bg: #000; --fg: #fff; --shadow: rgba(255, 255, 255, 0.09); } }
   html, body { margin: 0; height: 100%; overflow: hidden; background: var(--bg); color: var(--fg); }
   body { display: grid; place-items: center; font-family: system-ui, -apple-system, "Segoe UI", Roboto, sans-serif; }
   h1 { margin: 0; font-family: "Averia Libre", system-ui, sans-serif; font-size: clamp(2rem, 6vw, 3.5rem); font-weight: 400; line-height: 1; user-select: none; }
@@ -36,59 +36,108 @@
   const img = new Image();
   img.src = 'icon.svg';
 
-  // Convex hull of the icon, in icon.svg viewBox units (viewBox 4.95 7.02 54.1 49.96).
+  // The icon's pixel grid, in icon.svg viewBox units (viewBox 4.95 7.02 54.1 49.96):
+  // pixel (col i, row j) covers x = OX + P*i .. + S, y = OY + P*j .. + S.
   const VB = { x: 4.95, y: 7.02, w: 54.1, h: 49.96 };
-  const HULL = [
-    [21.5, 7.02], [42.51, 7.02], [50.78, 15.29], [54.91, 19.43], [59.05, 23.56], [59.05, 36.3],
-    [54.91, 40.44], [54.91, 56.98], [9.09, 56.98], [9.09, 40.44], [4.95, 36.3], [4.95, 23.56],
-    [9.09, 19.43], [13.23, 15.29]
+  const P = 4.135, S = 4.47, OX = 4.95, OY = 7.02;
+  // The exact pixel shape as solid rectangles [col0, col1, row0, row1], so the gaps between
+  // the legs and beside the antennae are real gaps.
+  const PIECES = [
+    [4, 4, 0, 1], [8, 8, 0, 1],          // antennae
+    [2, 10, 2, 2], [1, 11, 3, 3],        // top of the head
+    [0, 12, 4, 6],                       // headband rows
+    [1, 11, 7, 9],                       // body
+    [3, 3, 10, 10], [5, 5, 10, 10], [7, 7, 10, 10], [9, 9, 10, 10], // short feet
+    [1, 1, 10, 11], [11, 11, 10, 11]     // outer legs
   ];
 
-  const GRAVITY = 2400, RESTITUTION = 0.35, FRICTION = 0.55, DT = 1 / 240, MAX_SPEED = 3000;
+  // Tuned to feel weighty: strong gravity, little bounce, lots of grip, and lag when dragged.
+  const GRAVITY = 3400, RESTITUTION = 0.18, FRICTION = 0.7, DT = 1 / 480, MAX_SPEED = 2400;
+  const DRAG_FOLLOW = 0.1, DRAG_SAG = 0.3;
   let W = 0, H = 0, dpr = 1;
   let statics = [];
-  const body = { x: 0, y: 0, a: 0, vx: 0, vy: 0, w: 0, local: [], m: 1, I: 1, drawW: 0, drawH: 0, cx: 0, cy: 0, sleep: 0, asleep: false };
+  const body = { x: 0, y: 0, a: 0, vx: 0, vy: 0, w: 0, pieces: [], m: 1, I: 1, drawW: 0, drawH: 0, cx: 0, cy: 0, sleep: 0, asleep: false };
+
+  function box(x0, y0, x1, y1) { return [[x0, y0], [x1, y0], [x1, y1], [x0, y1]]; }
 
   function buildBody() {
     const size = Math.round(Math.min(110, Math.max(64, Math.min(W, H) * 0.12)));
     const k = size / VB.w;
     body.drawW = size; body.drawH = VB.h * k;
-    const pts = HULL.map(([x, y]) => [(x - VB.x) * k, (y - VB.y) * k]);
-    // Polygon centroid and moment of inertia (unit density, scaled to m = 1).
-    let A = 0, cx = 0, cy = 0;
-    for (let i = 0; i < pts.length; i++) {
-      const [x0, y0] = pts[i], [x1, y1] = pts[(i + 1) % pts.length];
-      const cr = x0 * y1 - x1 * y0;
-      A += cr; cx += (x0 + x1) * cr; cy += (y0 + y1) * cr;
-    }
-    A /= 2; cx /= 6 * A; cy /= 6 * A;
+    // Mass from the pixel cells (each a square of side P), unit total mass.
+    const cells = [];
+    for (const [i0, i1, j0, j1] of PIECES)
+      for (let i = i0; i <= i1; i++) for (let j = j0; j <= j1; j++)
+        cells.push([(OX + P * i + S / 2 - VB.x) * k, (OY + P * j + S / 2 - VB.y) * k]);
+    const cx = cells.reduce((s, c) => s + c[0], 0) / cells.length;
+    const cy = cells.reduce((s, c) => s + c[1], 0) / cells.length;
+    const side = P * k;
     body.cx = cx; body.cy = cy;
-    body.local = pts.map(([x, y]) => [x - cx, y - cy]);
-    let num = 0, den = 0;
-    for (let i = 0; i < body.local.length; i++) {
-      const [x0, y0] = body.local[i], [x1, y1] = body.local[(i + 1) % body.local.length];
-      const cr = Math.abs(x0 * y1 - x1 * y0);
-      num += cr * (x0 * x0 + x0 * x1 + x1 * x1 + y0 * y0 + y0 * y1 + y1 * y1);
-      den += cr;
-    }
-    body.m = 1; body.I = num / (6 * den);
+    body.m = 1;
+    body.I = cells.reduce((s, [x, y]) => s + (side * side / 6 + (x - cx) ** 2 + (y - cy) ** 2), 0) / cells.length;
+    body.pieces = PIECES.map(([i0, i1, j0, j1]) => box(
+      (OX + P * i0 - VB.x) * k - cx, (OY + P * j0 - VB.y) * k - cy,
+      (OX + P * i1 + S - VB.x) * k - cx, (OY + P * j1 + S - VB.y) * k - cy));
   }
 
-  function box(x0, y0, x1, y1) { return [[x0, y0], [x1, y0], [x1, y1], [x0, y1]]; }
+  function solid(poly) {
+    let x0 = Infinity, y0 = Infinity, x1 = -Infinity, y1 = -Infinity;
+    for (const [x, y] of poly) { x0 = Math.min(x0, x); y0 = Math.min(y0, y); x1 = Math.max(x1, x); y1 = Math.max(y1, y); }
+    return { poly, x0, y0, x1, y1 };
+  }
 
-  function buildStatics() {
+  // Trace the rendered letters into rectangles: draw the text off-screen, mark the solid
+  // 1px cells, join each row's solid runs, then stack runs that line up in neighbouring rows.
+  function textSolids() {
+    const text = title.firstChild.textContent;
     const r = title.getBoundingClientRect();
     const baseline = base.getBoundingClientRect().bottom;
     const cs = getComputedStyle(title);
-    ctx.font = `${cs.fontWeight} ${cs.fontSize} ${cs.fontFamily}`;
-    const m = ctx.measureText('n40n11');
-    const top = baseline - m.actualBoundingBoxAscent, bottom = baseline + m.actualBoundingBoxDescent;
+    const font = `${cs.fontStyle} ${cs.fontWeight} ${cs.fontSize} ${cs.fontFamily}`;
+    const off = document.createElement('canvas').getContext('2d', { willReadFrequently: true });
+    off.font = font;
+    const m = off.measureText(text);
+    const pad = 4, sc = 2;
+    const left = r.left - pad, top = baseline - m.actualBoundingBoxAscent - pad;
+    const w = Math.ceil(r.width + 2 * pad), h = Math.ceil(m.actualBoundingBoxAscent + m.actualBoundingBoxDescent + 2 * pad);
+    off.canvas.width = w * sc; off.canvas.height = h * sc;
+    off.scale(sc, sc);
+    off.font = font;
+    off.fillText(text, pad, baseline - top);
+    const data = off.getImageData(0, 0, w * sc, h * sc).data;
+    const filled = (cx, cy) => {
+      let a = 0;
+      for (let dy = 0; dy < sc; dy++) for (let dx = 0; dx < sc; dx++)
+        a += data[((cy * sc + dy) * w * sc + cx * sc + dx) * 4 + 3];
+      return a / (sc * sc) >= 128;
+    };
+    const out = [];
+    let open = new Map();
+    for (let y = 0; y < h; y++) {
+      const next = new Map();
+      for (let x = 0; x < w; x++) {
+        if (!filled(x, y)) continue;
+        const x0 = x;
+        while (x < w && filled(x, y)) x++;
+        const key = x0 + ',' + x;
+        const rect = open.get(key) || { x0, x1: x, y0: y, y1: y };
+        rect.y1 = y + 1;
+        next.set(key, rect);
+      }
+      for (const [key, rect] of open) if (!next.has(key)) out.push(rect);
+      open = next;
+    }
+    for (const rect of open.values()) out.push(rect);
+    return out.map(q => solid(box(left + q.x0, top + q.y0, left + q.x1, top + q.y1)));
+  }
+
+  function buildStatics() {
     const T = 2000;
     statics = [
-      box(-T, H, W + T, H + T),            // floor
-      box(-T, -20000, 0, H + T),           // left wall
-      box(W, -20000, W + T, H + T),        // right wall
-      box(r.left, top, r.right, bottom)    // the text
+      solid(box(-T, H, W + T, H + T)),            // floor
+      solid(box(-T, -20000, 0, H + T)),           // left wall
+      solid(box(W, -20000, W + T, H + T)),        // right wall
+      ...textSolids()                             // the letters themselves
     ];
   }
 
@@ -106,9 +155,9 @@
     }
   }
 
-  function worldVerts() {
+  function worldPieces() {
     const c = Math.cos(body.a), s = Math.sin(body.a);
-    return body.local.map(([x, y]) => [body.x + x * c - y * s, body.y + x * s + y * c]);
+    return body.pieces.map(p => solid(p.map(([x, y]) => [body.x + x * c - y * s, body.y + x * s + y * c])));
   }
 
   function project(poly, nx, ny) {
@@ -194,7 +243,7 @@
     const rx = grab.lx * c - grab.ly * s, ry = grab.lx * s + grab.ly * c;
     const px = body.x + rx, py = body.y + ry;
     const vpx = body.vx - body.w * ry, vpy = body.vy + body.w * rx;
-    const beta = 0.25; // fraction of the error closed per step
+    const beta = DRAG_FOLLOW; // fraction of the error closed per step
     const dvx = (grab.tx - px) * beta / dt - vpx;
     const dvy = (grab.ty - py) * beta / dt - vpy;
     const im = 1 / body.m, iI = 1 / body.I;
@@ -206,22 +255,29 @@
 
   function step(dt) {
     if (!grab.active) body.vy += GRAVITY * dt;
-    else { solveGrab(dt); body.vy += GRAVITY * dt * 0.1; }
-    body.vx *= 0.9995; body.vy *= 0.9995; body.w *= 0.998;
+    else { solveGrab(dt); body.vy += GRAVITY * dt * DRAG_SAG; }
+    body.vx *= 0.9995; body.vy *= 0.9995; body.w *= 0.997;
     const sp = Math.hypot(body.vx, body.vy);
     if (sp > MAX_SPEED) { body.vx *= MAX_SPEED / sp; body.vy *= MAX_SPEED / sp; }
-    body.w = Math.max(-40, Math.min(40, body.w));
+    body.w = Math.max(-25, Math.min(25, body.w));
 
     body.x += body.vx * dt; body.y += body.vy * dt; body.a += body.w * dt;
 
-    const A = worldVerts();
     const contacts = [];
-    for (const B of statics) { const c = collide(A, B); if (c) contacts.push(c); }
-    for (let it = 0; it < 6; it++) for (const c of contacts) solveContact(c, it);
+    for (const A of worldPieces())
+      for (const B of statics) {
+        if (A.x1 <= B.x0 || B.x1 <= A.x0 || A.y1 <= B.y0 || B.y1 <= A.y0) continue;
+        const c = collide(A.poly, B.poly);
+        if (c) contacts.push(c);
+      }
+    for (let it = 0; it < 8; it++) for (const c of contacts) solveContact(c, it);
+    // Push out of overlaps, counting what earlier corrections already did along each normal.
+    let px = 0, py = 0;
     for (const c of contacts) {
-      const corr = Math.max(c.depth - 0.2, 0) * 0.8;
-      body.x += c.nx * corr; body.y += c.ny * corr;
+      const corr = Math.max(c.depth - 0.2 - (px * c.nx + py * c.ny), 0) * 0.8;
+      px += c.nx * corr; py += c.ny * corr;
     }
+    body.x += px; body.y += py;
 
     // Sleep once it has come to rest on something.
     if (!grab.active && contacts.length && Math.hypot(body.vx, body.vy) < 6 && Math.abs(body.w) < 0.08) {
@@ -237,6 +293,10 @@
     ctx.clearRect(0, 0, W, H);
     if (!img.complete) return;
     ctx.save();
+    // Shadow offsets and blur ignore the transform, so it always falls straight down.
+    ctx.shadowColor = shadowColor;
+    ctx.shadowBlur = 6 * dpr;
+    ctx.shadowOffsetY = 2 * dpr;
     ctx.translate(body.x, body.y);
     ctx.rotate(body.a);
     ctx.drawImage(img, -body.cx, -body.cy, body.drawW, body.drawH);
@@ -260,7 +320,7 @@
     return [dx * c - dy * s, dx * s + dy * c];
   }
 
-  function hit(px, py) { return inside(worldVerts(), px, py); }
+  function hit(px, py) { return worldPieces().some(p => inside(p.poly, px, py)); }
 
   canvas.addEventListener('pointerdown', e => {
     if (!hit(e.clientX, e.clientY)) return;
@@ -291,7 +351,10 @@
   window.addEventListener('resize', resize);
   // If the web font arrives late, refit the text's collision box to it.
   document.fonts?.addEventListener('loadingdone', () => { if (W) { buildStatics(); wake(); } });
-  if (window.matchMedia) matchMedia('(prefers-color-scheme: dark)').addEventListener?.('change', () => { buildStatics(); wake(); });
+  let shadowColor = '';
+  const readShadow = () => { shadowColor = getComputedStyle(document.documentElement).getPropertyValue('--shadow').trim(); };
+  readShadow();
+  matchMedia('(prefers-color-scheme: dark)').addEventListener?.('change', readShadow);
 
   function start() {
     resize();

@@ -56,8 +56,19 @@
     [1, 1, 10, 11], [11, 11, 10, 11]     // outer legs
   ];
 
-  // Tuned to feel weighty: strong gravity, little bounce, lots of grip, and lag when dragged.
-  const GRAVITY = 3400, RESTITUTION = 0.18, FRICTION = 0.7, DT = 1 / 480, MAX_SPEED = 2400;
+  // Moon gravity (1.62 m/s²) at the screen's physical scale, as if the device were standing
+  // upright. Browsers don't expose physical size, so estimate CSS px per inch: phones use
+  // ~160 (Android dp = 1/160", iPhone points ≈ 1/155"), tablets ~132, desktops the 96 of CSS.
+  const PX_PER_INCH = (() => {
+    if (!matchMedia('(pointer: coarse)').matches) return 96;
+    return Math.min(screen.width, screen.height) >= 600 ? 132 : 160;
+  })();
+  const G_MOON = 1.62;                            // m/s² (Earth would be 9.81)
+  const GRAVITY = G_MOON / 0.0254 * PX_PER_INCH;  // CSS px/s²
+  // Speeds scale with √g for the same distances, so speed thresholds tuned at the old 3400 scale with it.
+  const VS = Math.sqrt(GRAVITY / 3400);
+  const RESTITUTION = 0.18, FRICTION = 0.7, DT = 1 / 480, MAX_SPEED = 2400 * VS * 1.5;
+  const MAX_MOVE = 2;        // px: fast motion is split into substeps so it can't tunnel through letters
   const DRAG_FOLLOW = 0.1, DRAG_SAG = 0.3;
   const TEXT_GAP = 3;        // px of invisible margin around the letters
   const DRAG_SMOOTH = 0.07;  // seconds: the pointer position is eased over roughly this long
@@ -242,7 +253,7 @@
       if (vn >= 0) continue;
       const rn = rx * ny - ry * nx;
       const kn = 1 / body.m + rn * rn / body.I;
-      const e = iter === 0 && vn < -80 ? RESTITUTION : 0;
+      const e = iter === 0 && vn < -80 * VS ? RESTITUTION : 0;
       const jn = -(1 + e) * vn / kn / c.points.length;
       applyImpulse(rx, ry, jn * nx, jn * ny);
       // Friction
@@ -270,7 +281,7 @@
     const rx = grab.lx * c - grab.ly * s, ry = grab.lx * s + grab.ly * c;
     const px = body.x + rx, py = body.y + ry;
     const vpx = body.vx - body.w * ry, vpy = body.vy + body.w * rx;
-    const beta = DRAG_FOLLOW; // fraction of the error closed per step
+    const beta = 1 - Math.pow(1 - DRAG_FOLLOW, dt / DT); // fraction of the error closed per step
     const dvx = (grab.tx - px) * beta / dt - vpx;
     const dvy = (grab.ty - py) * beta / dt - vpy;
     const im = 1 / body.m, iI = 1 / body.I;
@@ -287,10 +298,11 @@
   function step(dt) {
     if (!grab.active) body.vy += GRAVITY * dt;
     else { solveGrab(dt); body.vy += GRAVITY * dt * DRAG_SAG; }
-    body.vx *= 0.9995; body.vy *= 0.9995; body.w *= 0.997;
+    const damp = Math.pow(0.9995, dt / DT);
+    body.vx *= damp; body.vy *= damp; body.w *= Math.pow(0.997, dt / DT);
     const sp = Math.hypot(body.vx, body.vy);
     if (sp > MAX_SPEED) { body.vx *= MAX_SPEED / sp; body.vy *= MAX_SPEED / sp; }
-    body.w = Math.max(-25, Math.min(25, body.w));
+    body.w = Math.max(-25 * VS, Math.min(25 * VS, body.w));
 
     body.x += body.vx * dt; body.y += body.vy * dt; body.a += body.w * dt;
 
@@ -311,7 +323,7 @@
     body.x += px; body.y += py;
 
     // Sleep once it has come to rest on something.
-    if (!grab.active && contacts.length && Math.hypot(body.vx, body.vy) < 6 && Math.abs(body.w) < 0.08) {
+    if (!grab.active && contacts.length && Math.hypot(body.vx, body.vy) < 6 * VS && Math.abs(body.w) < 0.08) {
       body.sleep += dt;
       if (body.sleep > 0.6) { body.asleep = true; body.vx = body.vy = body.w = 0; }
     } else body.sleep = 0;
@@ -394,14 +406,20 @@
 
   function updateDrops(dt) {
     if (reduceMotion) return;
-    nextDrop -= dt * (grab.active || Math.hypot(body.vx, body.vy) > 600 ? 2 : 1);
+    nextDrop -= dt * (grab.active || Math.hypot(body.vx, body.vy) > 600 * VS ? 2 : 1);
     if (nextDrop <= 0) { spawnDrop(); nextDrop = 6 + Math.random() * 8; }
     for (let i = drops.length - 1; i >= 0; i--) {
       const d = drops[i];
-      const px = d.x, py = d.y;
-      d.vy += GRAVITY * dt;
-      d.x += d.vx * dt; d.y += d.vy * dt;
-      const b = staticAt(d.x, d.y);
+      // Substep so a fast drop can't skip over a thin letter stroke.
+      const n = Math.min(160, Math.max(1, Math.ceil((Math.hypot(d.vx, d.vy) + GRAVITY * dt) * dt / MAX_MOVE)));
+      const h = dt / n;
+      let px = d.x, py = d.y, b = null;
+      for (let s = 0; s < n && !b; s++) {
+        px = d.x; py = d.y;
+        d.vy += GRAVITY * h;
+        d.x += d.vx * h; d.y += d.vy * h;
+        b = staticAt(d.x, d.y);
+      }
       if (b) {
         // Which face did it come through? Splash away from that face, keeping some of the
         // drop's along-surface motion.
@@ -411,7 +429,7 @@
         else if (py > b.y0 && px >= b.x1) { nx = 1; ny = 0; x = b.x1; y = d.y; }
         const tx = -ny, ty = nx;
         const vt = d.vx * tx + d.vy * ty;
-        const speed = Math.min(Math.hypot(d.vx, d.vy), 1500);
+        const speed = Math.min(Math.hypot(d.vx, d.vy), 1500 * VS);
         for (let n = 0; n < 6; n++) {
           const out = speed * (0.12 + Math.random() * 0.18);
           const side = vt * 0.35 + (Math.random() - 0.5) * speed * 0.35;
@@ -455,7 +473,14 @@
     last = t;
     if (!body.asleep) {
       acc += elapsed;
-      while (acc >= DT) { step(DT); acc -= DT; }
+      while (acc >= DT) {
+        // Split the step when the icon is fast (moving or spinning), so no point of it
+        // travels more than MAX_MOVE px per substep and it can't tunnel through a letter.
+        const reach = Math.hypot(body.vx, body.vy) + GRAVITY * DT + Math.abs(body.w) * body.drawW * 0.75;
+        const n = Math.min(24, Math.max(1, Math.ceil(reach * DT / MAX_MOVE)));
+        for (let s = 0; s < n; s++) step(DT / n);
+        acc -= DT;
+      }
     } else acc = 0;
     updateDrops(elapsed);
     draw();
@@ -514,8 +539,8 @@
     } else {
       body.a = Math.random() * Math.PI * 2;
       body.y = -body.drawW - Math.random() * H * 0.3;
-      body.vx = (Math.random() - 0.5) * 300;
-      body.w = (Math.random() - 0.5) * 6;
+      body.vx = (Math.random() - 0.5) * 300 * VS;
+      body.w = (Math.random() - 0.5) * 6 * VS;
     }
     requestAnimationFrame(frame);
   }

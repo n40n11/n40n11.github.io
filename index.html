@@ -311,6 +311,79 @@
     ctx.rotate(body.a);
     ctx.drawImage(img, -body.cx, -body.cy, body.drawW, body.drawH);
     ctx.restore();
+    drawDrops();
+  }
+
+  // Sweat: every so often a drop comes off the side of the headband (more often while
+  // being thrown about), falls, splashes on whatever it lands on and fades away.
+  const SWEAT = { x: 56.81, y: 35.1 };          // where the sweat drop was, in viewBox units
+  const DROP = '#7cc5ff', DROP_LIGHT = '#bfe2ff';
+  const drops = [], splashes = [];
+  let reduceMotion = false, nextDrop = 1.5 + Math.random() * 2;
+
+  function spawnDrop() {
+    const k = body.drawW / VB.w;
+    const c = Math.cos(body.a), s = Math.sin(body.a);
+    const lx = (SWEAT.x - VB.x) * k - body.cx, ly = (SWEAT.y - VB.y) * k - body.cy;
+    const rx = lx * c - ly * s, ry = lx * s + ly * c;
+    // A small flick away from the face, in the icon's own frame.
+    const fx = 50 + Math.random() * 40, fy = -40 - Math.random() * 40;
+    drops.push({
+      x: body.x + rx, y: body.y + ry, k,
+      vx: body.vx - body.w * ry + fx * c - fy * s,
+      vy: body.vy + body.w * rx + fx * s + fy * c
+    });
+  }
+
+  function staticAt(x, y) {
+    return statics.find(b => x > b.x0 && x < b.x1 && y > b.y0 && y < b.y1);
+  }
+
+  function updateDrops(dt) {
+    if (reduceMotion) return;
+    nextDrop -= dt * (grab.active || Math.hypot(body.vx, body.vy) > 600 ? 3 : 1);
+    if (nextDrop <= 0) { spawnDrop(); nextDrop = 2 + Math.random() * 4; }
+    for (let i = drops.length - 1; i >= 0; i--) {
+      const d = drops[i];
+      const py = d.y;
+      d.vy += GRAVITY * 0.6 * dt;
+      d.x += d.vx * dt; d.y += d.vy * dt;
+      const hitB = staticAt(d.x, d.y);
+      if (hitB || d.y > H + 50) {
+        if (hitB) {
+          const y = py <= hitB.y0 ? hitB.y0 : d.y;   // land on the top surface when falling onto it
+          for (let n = 0; n < 6; n++) splashes.push({
+            x: d.x, y: y - 1, k: d.k, life: 0.45, max: 0.45,
+            vx: (Math.random() - 0.5) * 260, vy: -(100 + Math.random() * 220)
+          });
+        }
+        drops.splice(i, 1);
+      }
+    }
+    for (let i = splashes.length - 1; i >= 0; i--) {
+      const p = splashes[i];
+      p.life -= dt;
+      p.vy += GRAVITY * 0.5 * dt;
+      p.x += p.vx * dt; p.y += p.vy * dt;
+      if (p.life <= 0) splashes.splice(i, 1);
+    }
+  }
+
+  function drawDrops() {
+    for (const d of drops) {
+      const w = 4.14 * d.k * 0.8, h = 4.55 * d.k * 0.8;
+      ctx.fillStyle = DROP;
+      ctx.fillRect(d.x - w / 2, d.y - h / 2, w, h);
+      ctx.fillStyle = DROP_LIGHT;
+      ctx.fillRect(d.x - w / 2 + w * 0.2, d.y - h / 2 + h * 0.18, w * 0.32, w * 0.32);
+    }
+    ctx.fillStyle = DROP;
+    for (const p of splashes) {
+      const sz = 1.5 * p.k;
+      ctx.globalAlpha = Math.max(p.life / p.max, 0);
+      ctx.fillRect(p.x - sz / 2, p.y - sz / 2, sz, sz);
+    }
+    ctx.globalAlpha = 1;
   }
 
   let last = 0, acc = 0;
@@ -321,6 +394,7 @@
       acc += elapsed;
       while (acc >= DT) { step(DT); acc -= DT; }
     } else acc = 0;
+    updateDrops(elapsed);
     draw();
     requestAnimationFrame(frame);
   }
@@ -368,7 +442,7 @@
 
   function start() {
     resize();
-    const reduce = matchMedia('(prefers-reduced-motion: reduce)').matches;
+    const reduce = reduceMotion = matchMedia('(prefers-reduced-motion: reduce)').matches;
     const margin = body.drawW * 0.7;
     body.x = margin + Math.random() * Math.max(0, W - 2 * margin);
     if (reduce) {

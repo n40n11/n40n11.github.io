@@ -54,6 +54,7 @@
   // Tuned to feel weighty: strong gravity, little bounce, lots of grip, and lag when dragged.
   const GRAVITY = 3400, RESTITUTION = 0.18, FRICTION = 0.7, DT = 1 / 480, MAX_SPEED = 2400;
   const DRAG_FOLLOW = 0.1, DRAG_SAG = 0.3;
+  const TEXT_GAP = 3;        // px of invisible margin around the letters
   const DRAG_SMOOTH = 0.07;  // seconds: the pointer position is eased over roughly this long
   const DRAG_MAX_G = 5;      // the grab can pull with at most 5× gravity, so collisions win
   let W = 0, H = 0, dpr = 1;
@@ -99,7 +100,7 @@
     const off = document.createElement('canvas').getContext('2d', { willReadFrequently: true });
     off.font = font;
     const m = off.measureText(text);
-    const pad = 4, sc = 2;
+    const pad = TEXT_GAP + 4, sc = 2;
     const left = r.left - pad, top = baseline - m.actualBoundingBoxAscent - pad;
     const w = Math.ceil(r.width + 2 * pad), h = Math.ceil(m.actualBoundingBoxAscent + m.actualBoundingBoxDescent + 2 * pad);
     off.canvas.width = w * sc; off.canvas.height = h * sc;
@@ -107,12 +108,27 @@
     off.font = font;
     off.fillText(text, pad, baseline - top);
     const data = off.getImageData(0, 0, w * sc, h * sc).data;
-    const filled = (cx, cy) => {
+    const ink = new Uint8Array(w * h);
+    for (let cy = 0; cy < h; cy++) for (let cx = 0; cx < w; cx++) {
       let a = 0;
       for (let dy = 0; dy < sc; dy++) for (let dx = 0; dx < sc; dx++)
         a += data[((cy * sc + dy) * w * sc + cx * sc + dx) * 4 + 3];
-      return a / (sc * sc) >= 128;
-    };
+      ink[cy * w + cx] = a / (sc * sc) >= 128 ? 1 : 0;
+    }
+    // Grow the letters by TEXT_GAP px in every direction, so the icon stops just short of
+    // the visible text, like a magnet, instead of sinking into it.
+    const grown = new Uint8Array(w * h);
+    const offs = [];
+    for (let dy = -TEXT_GAP; dy <= TEXT_GAP; dy++) for (let dx = -TEXT_GAP; dx <= TEXT_GAP; dx++)
+      if (dx * dx + dy * dy <= TEXT_GAP * TEXT_GAP) offs.push([dx, dy]);
+    for (let cy = 0; cy < h; cy++) for (let cx = 0; cx < w; cx++) {
+      if (!ink[cy * w + cx]) continue;
+      for (const [dx, dy] of offs) {
+        const x = cx + dx, y = cy + dy;
+        if (x >= 0 && x < w && y >= 0 && y < h) grown[y * w + x] = 1;
+      }
+    }
+    const filled = (cx, cy) => grown[cy * w + cx] === 1;
     const out = [];
     let open = new Map();
     for (let y = 0; y < h; y++) {

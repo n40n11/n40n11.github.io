@@ -56,13 +56,10 @@
     [1, 1, 10, 11], [11, 11, 10, 11]     // outer legs
   ];
 
-  // Moon gravity (1.62 m/s²) at the screen's physical scale, as if the device were standing
-  // upright. Browsers don't expose physical size, so estimate CSS px per inch: phones use
-  // ~160 (Android dp = 1/160", iPhone points ≈ 1/155"), tablets ~132, desktops the 96 of CSS.
-  const PX_PER_INCH = (() => {
-    if (!matchMedia('(pointer: coarse)').matches) return 96;
-    return Math.min(screen.width, screen.height) >= 600 ? 132 : 160;
-  })();
+  // Moon gravity (1.62 m/s²) at CSS's nominal 96 px per inch, as if the device were standing
+  // upright. The same px value on every device: phones' physically smaller pixels would make
+  // a true-to-scale fall look far too fast on a small screen.
+  const PX_PER_INCH = 96;
   const G_MOON = 1.62;                            // m/s² (Earth would be 9.81)
   const GRAVITY = G_MOON / 0.0254 * PX_PER_INCH;  // CSS px/s²
   // Speeds scale with √g for the same distances, so speed thresholds tuned at the old 3400 scale with it.

@@ -331,8 +331,34 @@
     ctx.translate(body.x, body.y);
     ctx.rotate(body.a);
     ctx.drawImage(img, -body.cx, -body.cy, body.drawW, body.drawH);
+    drawBlink();
     ctx.restore();
     drawDrops();
+  }
+
+  // Blinking: every few seconds (sometimes twice in a row) the eye pixels close for ~150ms.
+  const EYES = [[21.5, 35.97], [38.04, 35.97]];      // eye pixels' top-left, viewBox units
+  const SKIN = '#d97756', EYE = '#2a1712';
+  const BLINK = 0.15;
+  let blinkAt = performance.now() / 1000 + 2 + Math.random() * 3;
+
+  function drawBlink() {
+    const now = performance.now() / 1000;
+    if (now > blinkAt + BLINK) {
+      blinkAt = Math.random() < 0.2 ? now + 0.12 : now + 2.5 + Math.random() * 4.5;
+      return;
+    }
+    const t = (now - blinkAt) / BLINK;
+    if (t < 0) return;
+    const closed = t > 0.3 && t < 0.7;                 // half shut → shut → half shut
+    const k = body.drawW / VB.w;
+    ctx.shadowColor = 'transparent';
+    for (const [ex, ey] of EYES) {
+      const x = (ex - VB.x) * k - body.cx, y = (ey - VB.y) * k - body.cy, s = 4.47 * k;
+      ctx.fillStyle = SKIN;
+      ctx.fillRect(x - 0.5, y - 0.5, s + 1, (closed ? s : s / 2) + 0.5);
+      if (closed) { ctx.fillStyle = EYE; ctx.fillRect(x, y + s * 0.55, s, s * 0.3); }
+    }
   }
 
   // Sweat: every so often a drop comes off the side of the headband (more often while

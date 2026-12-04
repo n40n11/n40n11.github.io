@@ -1,0 +1,314 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="color-scheme" content="light dark">
+<title>n40n11</title>
+<link rel="icon" href="icon.svg" type="image/svg+xml">
+<style>
+  :root { --bg: #fff; --fg: #000; }
+  @media (prefers-color-scheme: dark) { :root { --bg: #000; --fg: #fff; } }
+  html, body { margin: 0; height: 100%; overflow: hidden; background: var(--bg); color: var(--fg); }
+  body { display: grid; place-items: center; font-family: system-ui, -apple-system, "Segoe UI", Roboto, sans-serif; }
+  h1 { margin: 0; font-size: clamp(2rem, 6vw, 3.5rem); font-weight: 600; line-height: 1; letter-spacing: -0.02em; user-select: none; }
+  #base { display: inline-block; width: 0; height: 0; vertical-align: baseline; }
+  canvas { position: fixed; inset: 0; width: 100%; height: 100%; touch-action: none; }
+  .skip { position: fixed; left: 1rem; top: 1rem; padding: .5rem .75rem; color: var(--fg); background: var(--bg);
+          border: 1px solid currentColor; border-radius: 6px; transform: translateY(-200%); }
+  .skip:focus-visible { transform: none; }
+</style>
+</head>
+<body>
+<h1 id="title">n40n11<span id="base"></span></h1>
+<canvas id="c"></canvas>
+<a class="skip" href="/coachclawde/">Coach Clawde</a>
+<script>
+(() => {
+  const LINK = '/coachclawde/';
+  const canvas = document.getElementById('c');
+  const ctx = canvas.getContext('2d');
+  const title = document.getElementById('title');
+  const base = document.getElementById('base');
+  const img = new Image();
+  img.src = 'icon.svg';
+
+  // Convex hull of the icon, in icon.svg viewBox units (viewBox 4.95 7.02 54.1 49.96).
+  const VB = { x: 4.95, y: 7.02, w: 54.1, h: 49.96 };
+  const HULL = [
+    [21.5, 7.02], [42.51, 7.02], [50.78, 15.29], [54.91, 19.43], [59.05, 23.56], [59.05, 36.3],
+    [54.91, 40.44], [54.91, 56.98], [9.09, 56.98], [9.09, 40.44], [4.95, 36.3], [4.95, 23.56],
+    [9.09, 19.43], [13.23, 15.29]
+  ];
+
+  const GRAVITY = 2400, RESTITUTION = 0.35, FRICTION = 0.55, DT = 1 / 240, MAX_SPEED = 3000;
+  let W = 0, H = 0, dpr = 1;
+  let statics = [];
+  const body = { x: 0, y: 0, a: 0, vx: 0, vy: 0, w: 0, local: [], m: 1, I: 1, drawW: 0, drawH: 0, cx: 0, cy: 0, sleep: 0, asleep: false };
+
+  function buildBody() {
+    const size = Math.round(Math.min(110, Math.max(64, Math.min(W, H) * 0.12)));
+    const k = size / VB.w;
+    body.drawW = size; body.drawH = VB.h * k;
+    const pts = HULL.map(([x, y]) => [(x - VB.x) * k, (y - VB.y) * k]);
+    // Polygon centroid and moment of inertia (unit density, scaled to m = 1).
+    let A = 0, cx = 0, cy = 0;
+    for (let i = 0; i < pts.length; i++) {
+      const [x0, y0] = pts[i], [x1, y1] = pts[(i + 1) % pts.length];
+      const cr = x0 * y1 - x1 * y0;
+      A += cr; cx += (x0 + x1) * cr; cy += (y0 + y1) * cr;
+    }
+    A /= 2; cx /= 6 * A; cy /= 6 * A;
+    body.cx = cx; body.cy = cy;
+    body.local = pts.map(([x, y]) => [x - cx, y - cy]);
+    let num = 0, den = 0;
+    for (let i = 0; i < body.local.length; i++) {
+      const [x0, y0] = body.local[i], [x1, y1] = body.local[(i + 1) % body.local.length];
+      const cr = Math.abs(x0 * y1 - x1 * y0);
+      num += cr * (x0 * x0 + x0 * x1 + x1 * x1 + y0 * y0 + y0 * y1 + y1 * y1);
+      den += cr;
+    }
+    body.m = 1; body.I = num / (6 * den);
+  }
+
+  function box(x0, y0, x1, y1) { return [[x0, y0], [x1, y0], [x1, y1], [x0, y1]]; }
+
+  function buildStatics() {
+    const r = title.getBoundingClientRect();
+    const baseline = base.getBoundingClientRect().bottom;
+    const cs = getComputedStyle(title);
+    ctx.font = `${cs.fontWeight} ${cs.fontSize} ${cs.fontFamily}`;
+    const m = ctx.measureText('n40n11');
+    const top = baseline - m.actualBoundingBoxAscent, bottom = baseline + m.actualBoundingBoxDescent;
+    const T = 2000;
+    statics = [
+      box(-T, H, W + T, H + T),            // floor
+      box(-T, -20000, 0, H + T),           // left wall
+      box(W, -20000, W + T, H + T),        // right wall
+      box(r.left, top, r.right, bottom)    // the text
+    ];
+  }
+
+  function resize() {
+    dpr = window.devicePixelRatio || 1;
+    W = window.innerWidth; H = window.innerHeight;
+    canvas.width = Math.round(W * dpr); canvas.height = Math.round(H * dpr);
+    const oldW = body.drawW;
+    buildBody();
+    buildStatics();
+    if (oldW) {
+      body.x = Math.min(Math.max(body.x, body.drawW / 2), W - body.drawW / 2);
+      body.y = Math.min(body.y, H - body.drawH / 2);
+      wake();
+    }
+  }
+
+  function worldVerts() {
+    const c = Math.cos(body.a), s = Math.sin(body.a);
+    return body.local.map(([x, y]) => [body.x + x * c - y * s, body.y + x * s + y * c]);
+  }
+
+  function project(poly, nx, ny) {
+    let mn = Infinity, mx = -Infinity;
+    for (const [x, y] of poly) { const d = x * nx + y * ny; if (d < mn) mn = d; if (d > mx) mx = d; }
+    return [mn, mx];
+  }
+
+  function inside(poly, px, py) {
+    // Works for convex polygons of either winding.
+    let sign = 0;
+    for (let i = 0; i < poly.length; i++) {
+      const [x0, y0] = poly[i], [x1, y1] = poly[(i + 1) % poly.length];
+      const cr = (x1 - x0) * (py - y0) - (y1 - y0) * (px - x0);
+      if (cr !== 0) { const s = cr > 0 ? 1 : -1; if (sign && s !== sign) return false; sign = s; }
+    }
+    return true;
+  }
+
+  // SAT between the body (A) and a static polygon (B). Returns the normal that pushes A out of B.
+  function collide(A, B) {
+    let best = null;
+    for (const poly of [A, B]) {
+      for (let i = 0; i < poly.length; i++) {
+        const [x0, y0] = poly[i], [x1, y1] = poly[(i + 1) % poly.length];
+        let nx = y1 - y0, ny = x0 - x1;
+        const len = Math.hypot(nx, ny); if (!len) continue;
+        nx /= len; ny /= len;
+        const [aMin, aMax] = project(A, nx, ny), [bMin, bMax] = project(B, nx, ny);
+        if (aMax <= bMin || bMax <= aMin) return null;
+        const d1 = bMax - aMin, d2 = aMax - bMin;
+        const depth = Math.min(d1, d2);
+        if (!best || depth < best.depth) best = d1 < d2 ? { nx, ny, depth } : { nx: -nx, ny: -ny, depth };
+      }
+    }
+    const pts = [];
+    for (const [x, y] of A) if (inside(B, x, y)) pts.push([x, y]);
+    for (const [x, y] of B) if (inside(A, x, y)) pts.push([x, y]);
+    if (!pts.length) {
+      let dv = null, md = Infinity;
+      for (const v of A) { const d = v[0] * best.nx + v[1] * best.ny; if (d < md) { md = d; dv = v; } }
+      pts.push(dv);
+    }
+    best.points = pts;
+    return best;
+  }
+
+  function applyImpulse(rx, ry, jx, jy) {
+    body.vx += jx / body.m; body.vy += jy / body.m;
+    body.w += (rx * jy - ry * jx) / body.I;
+  }
+
+  function solveContact(c, iter) {
+    const { nx, ny } = c;
+    for (const p of c.points) {
+      const rx = p[0] - body.x, ry = p[1] - body.y;
+      let vpx = body.vx - body.w * ry, vpy = body.vy + body.w * rx;
+      const vn = vpx * nx + vpy * ny;
+      if (vn >= 0) continue;
+      const rn = rx * ny - ry * nx;
+      const kn = 1 / body.m + rn * rn / body.I;
+      const e = iter === 0 && vn < -80 ? RESTITUTION : 0;
+      const jn = -(1 + e) * vn / kn / c.points.length;
+      applyImpulse(rx, ry, jn * nx, jn * ny);
+      // Friction
+      const tx = -ny, ty = nx;
+      vpx = body.vx - body.w * ry; vpy = body.vy + body.w * rx;
+      const vt = vpx * tx + vpy * ty;
+      const rt = rx * ty - ry * tx;
+      const kt = 1 / body.m + rt * rt / body.I;
+      let jt = -vt / kt / c.points.length;
+      const lim = FRICTION * Math.abs(jn);
+      jt = Math.max(-lim, Math.min(lim, jt));
+      applyImpulse(rx, ry, jt * tx, jt * ty);
+    }
+  }
+
+  // Mouse/touch grab: a soft spring between the grab point on the body and the pointer.
+  const grab = { active: false, lx: 0, ly: 0, tx: 0, ty: 0, sx: 0, sy: 0, t0: 0, moved: 0, id: null };
+
+  function solveGrab(dt) {
+    const c = Math.cos(body.a), s = Math.sin(body.a);
+    const rx = grab.lx * c - grab.ly * s, ry = grab.lx * s + grab.ly * c;
+    const px = body.x + rx, py = body.y + ry;
+    const vpx = body.vx - body.w * ry, vpy = body.vy + body.w * rx;
+    const beta = 0.25; // fraction of the error closed per step
+    const dvx = (grab.tx - px) * beta / dt - vpx;
+    const dvy = (grab.ty - py) * beta / dt - vpy;
+    const im = 1 / body.m, iI = 1 / body.I;
+    const k11 = im + iI * ry * ry, k12 = -iI * rx * ry, k22 = im + iI * rx * rx;
+    const det = k11 * k22 - k12 * k12;
+    const jx = (k22 * dvx - k12 * dvy) / det, jy = (k11 * dvy - k12 * dvx) / det;
+    applyImpulse(rx, ry, jx * 0.9, jy * 0.9);
+  }
+
+  function step(dt) {
+    if (!grab.active) body.vy += GRAVITY * dt;
+    else { solveGrab(dt); body.vy += GRAVITY * dt * 0.1; }
+    body.vx *= 0.9995; body.vy *= 0.9995; body.w *= 0.998;
+    const sp = Math.hypot(body.vx, body.vy);
+    if (sp > MAX_SPEED) { body.vx *= MAX_SPEED / sp; body.vy *= MAX_SPEED / sp; }
+    body.w = Math.max(-40, Math.min(40, body.w));
+
+    body.x += body.vx * dt; body.y += body.vy * dt; body.a += body.w * dt;
+
+    const A = worldVerts();
+    const contacts = [];
+    for (const B of statics) { const c = collide(A, B); if (c) contacts.push(c); }
+    for (let it = 0; it < 6; it++) for (const c of contacts) solveContact(c, it);
+    for (const c of contacts) {
+      const corr = Math.max(c.depth - 0.2, 0) * 0.8;
+      body.x += c.nx * corr; body.y += c.ny * corr;
+    }
+
+    // Sleep once it has come to rest on something.
+    if (!grab.active && contacts.length && Math.hypot(body.vx, body.vy) < 6 && Math.abs(body.w) < 0.08) {
+      body.sleep += dt;
+      if (body.sleep > 0.6) { body.asleep = true; body.vx = body.vy = body.w = 0; }
+    } else body.sleep = 0;
+  }
+
+  function wake() { body.asleep = false; body.sleep = 0; }
+
+  function draw() {
+    ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+    ctx.clearRect(0, 0, W, H);
+    if (!img.complete) return;
+    ctx.save();
+    ctx.translate(body.x, body.y);
+    ctx.rotate(body.a);
+    ctx.drawImage(img, -body.cx, -body.cy, body.drawW, body.drawH);
+    ctx.restore();
+  }
+
+  let last = 0, acc = 0;
+  function frame(t) {
+    const elapsed = Math.min((t - (last || t)) / 1000, 0.05);
+    last = t;
+    if (!body.asleep) {
+      acc += elapsed;
+      while (acc >= DT) { step(DT); acc -= DT; }
+    } else acc = 0;
+    draw();
+    requestAnimationFrame(frame);
+  }
+
+  function toLocal(px, py) {
+    const dx = px - body.x, dy = py - body.y, c = Math.cos(-body.a), s = Math.sin(-body.a);
+    return [dx * c - dy * s, dx * s + dy * c];
+  }
+
+  function hit(px, py) { return inside(worldVerts(), px, py); }
+
+  canvas.addEventListener('pointerdown', e => {
+    if (!hit(e.clientX, e.clientY)) return;
+    e.preventDefault();
+    canvas.setPointerCapture(e.pointerId);
+    const [lx, ly] = toLocal(e.clientX, e.clientY);
+    Object.assign(grab, { active: true, lx, ly, tx: e.clientX, ty: e.clientY, sx: e.clientX, sy: e.clientY, t0: performance.now(), moved: 0, id: e.pointerId });
+    canvas.style.cursor = 'grabbing';
+    wake();
+  });
+  canvas.addEventListener('pointermove', e => {
+    if (grab.active && e.pointerId === grab.id) {
+      grab.tx = e.clientX; grab.ty = e.clientY;
+      grab.moved = Math.max(grab.moved, Math.hypot(e.clientX - grab.sx, e.clientY - grab.sy));
+    } else if (!grab.active) {
+      canvas.style.cursor = hit(e.clientX, e.clientY) ? 'pointer' : '';
+    }
+  });
+  function release(e, cancelled) {
+    if (!grab.active || e.pointerId !== grab.id) return;
+    grab.active = false;
+    canvas.style.cursor = '';
+    if (!cancelled && grab.moved < 6 && performance.now() - grab.t0 < 400) location.href = LINK;
+  }
+  canvas.addEventListener('pointerup', e => release(e, false));
+  canvas.addEventListener('pointercancel', e => release(e, true));
+
+  window.addEventListener('resize', resize);
+  if (window.matchMedia) matchMedia('(prefers-color-scheme: dark)').addEventListener?.('change', () => { buildStatics(); wake(); });
+
+  function start() {
+    resize();
+    const reduce = matchMedia('(prefers-reduced-motion: reduce)').matches;
+    const margin = body.drawW * 0.7;
+    body.x = margin + Math.random() * Math.max(0, W - 2 * margin);
+    if (reduce) {
+      body.a = 0;
+      body.y = H - (body.drawH - body.cy);
+    } else {
+      body.a = Math.random() * Math.PI * 2;
+      body.y = -body.drawW - Math.random() * H * 0.3;
+      body.vx = (Math.random() - 0.5) * 300;
+      body.w = (Math.random() - 0.5) * 6;
+    }
+    requestAnimationFrame(frame);
+  }
+
+  (document.fonts ? document.fonts.ready : Promise.resolve()).then(() => {
+    if (img.complete) start(); else { img.onload = start; img.onerror = start; }
+  });
+})();
+</script>
+</body>
+</html>

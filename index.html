@@ -332,7 +332,8 @@
 
   // Sweat: every so often a drop comes off the side of the headband (more often while
   // being thrown about), falls, splashes on whatever it lands on and fades away.
-  const SWEAT = { x: 56.81, y: 35.1 };          // where the sweat drop was, in viewBox units
+  // The headband's lower edge spans x 4.95–59.05 at y ≈ 35 (viewBox units); drops start anywhere along it.
+  const BAND = { x0: 4.95 + 2.2, x1: 59.05 - 2.2, y: 35.1 };
   const DROP = '#7cc5ff', DROP_LIGHT = '#bfe2ff';
   const drops = [], splashes = [];
   let reduceMotion = false, nextDrop = 1.5 + Math.random() * 2;
@@ -340,10 +341,11 @@
   function spawnDrop() {
     const k = body.drawW / VB.w;
     const c = Math.cos(body.a), s = Math.sin(body.a);
-    const lx = (SWEAT.x - VB.x) * k - body.cx, ly = (SWEAT.y - VB.y) * k - body.cy;
+    const u = Math.random();
+    const lx = (BAND.x0 + u * (BAND.x1 - BAND.x0) - VB.x) * k - body.cx, ly = (BAND.y - VB.y) * k - body.cy;
     const rx = lx * c - ly * s, ry = lx * s + ly * c;
-    // A small flick away from the face, in the icon's own frame.
-    const fx = 50 + Math.random() * 40, fy = -40 - Math.random() * 40;
+    // A small flick outwards (towards whichever side it came from), in the icon's own frame.
+    const fx = (u - 0.5) * 2 * (30 + Math.random() * 50), fy = -20 - Math.random() * 40;
     drops.push({
       x: body.x + rx, y: body.y + ry, k,
       vx: body.vx - body.w * ry + fx * c - fy * s,

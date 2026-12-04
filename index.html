@@ -54,6 +54,8 @@
   // Tuned to feel weighty: strong gravity, little bounce, lots of grip, and lag when dragged.
   const GRAVITY = 3400, RESTITUTION = 0.18, FRICTION = 0.7, DT = 1 / 480, MAX_SPEED = 2400;
   const DRAG_FOLLOW = 0.1, DRAG_SAG = 0.3;
+  const DRAG_SMOOTH = 0.07;  // seconds: the pointer position is eased over roughly this long
+  const DRAG_MAX_G = 5;      // the grab can pull with at most 5× gravity, so collisions win
   let W = 0, H = 0, dpr = 1;
   let statics = [];
   const body = { x: 0, y: 0, a: 0, vx: 0, vy: 0, w: 0, pieces: [], m: 1, I: 1, drawW: 0, drawH: 0, cx: 0, cy: 0, sleep: 0, asleep: false };
@@ -236,9 +238,13 @@
   }
 
   // Mouse/touch grab: a soft spring between the grab point on the body and the pointer.
-  const grab = { active: false, lx: 0, ly: 0, tx: 0, ty: 0, sx: 0, sy: 0, t0: 0, moved: 0, id: null };
+  // mx/my: raw pointer; tx/ty: smoothed target the spring actually pulls towards.
+  const grab = { active: false, lx: 0, ly: 0, mx: 0, my: 0, tx: 0, ty: 0, sx: 0, sy: 0, t0: 0, moved: 0, id: null };
 
   function solveGrab(dt) {
+    const ease = 1 - Math.exp(-dt / DRAG_SMOOTH);
+    grab.tx += (grab.mx - grab.tx) * ease;
+    grab.ty += (grab.my - grab.ty) * ease;
     const c = Math.cos(body.a), s = Math.sin(body.a);
     const rx = grab.lx * c - grab.ly * s, ry = grab.lx * s + grab.ly * c;
     const px = body.x + rx, py = body.y + ry;
@@ -250,7 +256,11 @@
     const k11 = im + iI * ry * ry, k12 = -iI * rx * ry, k22 = im + iI * rx * rx;
     const det = k11 * k22 - k12 * k12;
     const jx = (k22 * dvx - k12 * dvy) / det, jy = (k11 * dvy - k12 * dvx) / det;
-    applyImpulse(rx, ry, jx * 0.9, jy * 0.9);
+    // Cap the pull so pressing it into the text or floor doesn't fight the contacts.
+    const jMax = DRAG_MAX_G * GRAVITY * dt * body.m;
+    const jLen = Math.hypot(jx, jy) * 0.8;
+    const f = jLen > jMax ? jMax / jLen * 0.8 : 0.8;
+    applyImpulse(rx, ry, jx * f, jy * f);
   }
 
   function step(dt) {
@@ -327,13 +337,13 @@
     e.preventDefault();
     canvas.setPointerCapture(e.pointerId);
     const [lx, ly] = toLocal(e.clientX, e.clientY);
-    Object.assign(grab, { active: true, lx, ly, tx: e.clientX, ty: e.clientY, sx: e.clientX, sy: e.clientY, t0: performance.now(), moved: 0, id: e.pointerId });
+    Object.assign(grab, { active: true, lx, ly, mx: e.clientX, my: e.clientY, tx: e.clientX, ty: e.clientY, sx: e.clientX, sy: e.clientY, t0: performance.now(), moved: 0, id: e.pointerId });
     canvas.style.cursor = 'grabbing';
     wake();
   });
   canvas.addEventListener('pointermove', e => {
     if (grab.active && e.pointerId === grab.id) {
-      grab.tx = e.clientX; grab.ty = e.clientY;
+      grab.mx = e.clientX; grab.my = e.clientY;
       grab.moved = Math.max(grab.moved, Math.hypot(e.clientX - grab.sx, e.clientY - grab.sy));
     } else if (!grab.active) {
       canvas.style.cursor = hit(e.clientX, e.clientY) ? 'pointer' : '';

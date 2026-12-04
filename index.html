@@ -338,19 +338,23 @@
   // Sweat: every so often a drop comes off the side of the headband (more often while
   // being thrown about), falls, splashes on whatever it lands on and fades away.
   // The headband's lower edge spans x 4.95–59.05 at y ≈ 35 (viewBox units); drops start anywhere along it.
-  const BAND = { x0: 4.95 + 2.2, x1: 59.05 - 2.2, y: 35.1 };
+  const BAND = { x0: 4.95 + 2.2, x1: 59.05 - 2.2, y0: 25, y1: 35 };
   const DROP = '#7cc5ff', DROP_LIGHT = '#bfe2ff';
   const drops = [], splashes = [];
-  let reduceMotion = false, nextDrop = 1.5 + Math.random() * 2;
+  let reduceMotion = false, nextDrop = 3 + Math.random() * 4, lastU = 0.5;
 
   function spawnDrop() {
     const k = body.drawW / VB.w;
     const c = Math.cos(body.a), s = Math.sin(body.a);
-    const u = Math.random();
-    const lx = (BAND.x0 + u * (BAND.x1 - BAND.x0) - VB.x) * k - body.cx, ly = (BAND.y - VB.y) * k - body.cy;
+    // Anywhere on the headband, but never right next to where the last drop came from.
+    let u = Math.random();
+    for (let tries = 0; tries < 8 && Math.abs(u - lastU) < 0.3; tries++) u = Math.random();
+    lastU = u;
+    const v = BAND.y0 + Math.random() * (BAND.y1 - BAND.y0);
+    const lx = (BAND.x0 + u * (BAND.x1 - BAND.x0) - VB.x) * k - body.cx, ly = (v - VB.y) * k - body.cy;
     const rx = lx * c - ly * s, ry = lx * s + ly * c;
-    // A small flick outwards (towards whichever side it came from), in the icon's own frame.
-    const fx = (u - 0.5) * 2 * (30 + Math.random() * 50), fy = -20 - Math.random() * 40;
+    // A flick of random strength and direction (biased outwards), in the icon's own frame.
+    const fx = ((u - 0.5) * 120 + (Math.random() - 0.5) * 160), fy = -10 - Math.random() * 90;
     drops.push({
       x: body.x + rx, y: body.y + ry, k,
       vx: body.vx - body.w * ry + fx * c - fy * s,
@@ -364,8 +368,8 @@
 
   function updateDrops(dt) {
     if (reduceMotion) return;
-    nextDrop -= dt * (grab.active || Math.hypot(body.vx, body.vy) > 600 ? 3 : 1);
-    if (nextDrop <= 0) { spawnDrop(); nextDrop = 2 + Math.random() * 4; }
+    nextDrop -= dt * (grab.active || Math.hypot(body.vx, body.vy) > 600 ? 2 : 1);
+    if (nextDrop <= 0) { spawnDrop(); nextDrop = 6 + Math.random() * 8; }
     for (let i = drops.length - 1; i >= 0; i--) {
       const d = drops[i];
       const py = d.y;

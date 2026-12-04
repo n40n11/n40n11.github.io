@@ -6,12 +6,15 @@
 <meta name="color-scheme" content="light dark">
 <title>n40n11</title>
 <link rel="icon" href="icon.svg" type="image/svg+xml">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Averia+Libre:wght@400&display=swap">
 <style>
   :root { --bg: #fff; --fg: #000; }
   @media (prefers-color-scheme: dark) { :root { --bg: #000; --fg: #fff; } }
   html, body { margin: 0; height: 100%; overflow: hidden; background: var(--bg); color: var(--fg); }
   body { display: grid; place-items: center; font-family: system-ui, -apple-system, "Segoe UI", Roboto, sans-serif; }
-  h1 { margin: 0; font-size: clamp(2rem, 6vw, 3.5rem); font-weight: 600; line-height: 1; letter-spacing: -0.02em; user-select: none; }
+  h1 { margin: 0; font-family: "Averia Libre", system-ui, sans-serif; font-size: clamp(2rem, 6vw, 3.5rem); font-weight: 400; line-height: 1; user-select: none; }
   #base { display: inline-block; width: 0; height: 0; vertical-align: baseline; }
   canvas { position: fixed; inset: 0; width: 100%; height: 100%; touch-action: none; }
   .skip { position: fixed; left: 1rem; top: 1rem; padding: .5rem .75rem; color: var(--fg); background: var(--bg);
@@ -286,6 +289,8 @@
   canvas.addEventListener('pointercancel', e => release(e, true));
 
   window.addEventListener('resize', resize);
+  // If the web font arrives late, refit the text's collision box to it.
+  document.fonts?.addEventListener('loadingdone', () => { if (W) { buildStatics(); wake(); } });
   if (window.matchMedia) matchMedia('(prefers-color-scheme: dark)').addEventListener?.('change', () => { buildStatics(); wake(); });
 
   function start() {
